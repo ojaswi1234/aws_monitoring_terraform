@@ -1,97 +1,58 @@
 # Automated DevOps Infrastructure & Self-Healing System
 
 [![GitHub Repository](https://img.shields.io/badge/GitHub-aws__monitoring__terraform-blue?logo=github)](https://github.com/ojaswi1234/aws_monitoring_terraform.git)
-[![Course](https://img.shields.io/badge/Course-INT333%20DevOps-green)](#)
-[![Institution](https://img.shields.io/badge/LPU-Lovely%20Professional%20University-orange)](#)
 
-> **Repository URL:** [https://github.com/ojaswi1234/aws_monitoring_terraform.git](https://github.com/ojaswi1234/aws_monitoring_terraform.git)  
-> **Student:** Ojaswi Bhardwaj (Reg: 12319444 | Roll: 55 | Sec: K302316 | Sem: 7)  
-> **Faculty Guide:** Rakesh Gaganeja, Department of CSE, Lovely Professional University  
+> **Student:** Ojaswi Bhardwaj (Reg: 12319444 | Roll: 55 | Section: K302316 | Sem: 7)  
+> **Faculty Guide:** Mr. Rakesh Gaganeja, Department of CSE, Lovely Professional University  
 
-A production-style DevOps implementation combining Infrastructure as Code (Terraform), Configuration Management (Ansible), a Python Flask REST backend behind Nginx and Gunicorn, continuous monitoring with Nagios Core, and automated closed-loop self-healing via event handlers.
+A clean, production-style closed-loop DevOps system combining **Terraform** (AWS IaC), **Ansible** (Configuration & Recovery), **Python Flask + Gunicorn + Nginx** (Application), and **Nagios Core 4.x** (Monitoring & Self-Healing).
 
 ---
 
-## Architecture Summary
+## How It Works (4-Step Flow)
 
-```
-                      +-------------------+
-                      |   Administrator   |
-                      +---------+---------+
-                                |
-               +----------------+----------------+
-               | HTTP (80)                       | HTTP (80)
-               v                                 v
-     +-------------------+             +-------------------+
-     | Monitoring Server |             | Application Server|
-     | (monitor-server)  |             | (app-server)      |
-     |                   |             |                   |
-     |  Nagios Core 4.x  |== HTTP ====>| Nginx (:80)       |
-     |  Nagios Plugins   |  (/healthz) |   | (proxy)       |
-     |  Event Handlers   |             |   v               |
-     |  Ansible Engine   |== SSH =====>| Gunicorn (:8000)  |
-     |  (Self-Healing)   |  (Recovery) |   | (WSGI)        |
-     +-------------------+             |   v               |
-                                       | Flask Application |
-                                       +-------------------+
-```
-
-### Components and Responsibilities
-
-- **Terraform (`terraform/`)**: Provisions the AWS VPC, public subnet, security groups (`monitor-sg`, `app-sg`), SSH key-pairs, and two EC2 Ubuntu instances.
-- **Ansible (`ansible/`)**: Automates system configuration, package dependencies, Python virtualenv setup, systemd services, Nginx reverse proxy routing, and Nagios Core configuration.
-- **Python Backend (`backend/`)**: Modular REST API built with Flask factory pattern (`create_app()`), providing `/healthz`, `/readyz`, `/api/v1/status`, `/api/v1/info`, and `/api/v1/metrics`.
-- **Gunicorn & Nginx**: Gunicorn serves the WSGI application locally on `127.0.0.1:8000`. Nginx acts as the public reverse proxy and static asset server.
-- **Nagios Core (`monitoring/`)**: Performs periodic health checks against `/healthz`, `/readyz`, and system resources via NRPE.
-- **Self-Healing Automation (`monitoring/scripts/`, `ansible/playbooks/recover_*.yml`)**: When a service reaches `HARD CRITICAL`, Nagios triggers an event handler that acquires a file lock, verifies cooldown timers, and executes a targeted Ansible recovery playbook over private VPC networking.
+1. **Provision (`terraform/`)**: Creates an AWS VPC, subnet, security groups, and two Ubuntu EC2 instances (`monitor-server` and `app-server`). `scripts/generate_inventory.sh` exports their IPs into `ansible/inventory/hosts.ini`.
+2. **Configure (`ansible/playbooks/setup.yml`)**: Installs Flask + Gunicorn + Nginx on `app-server` and Nagios Core 4.x + Ansible on `monitor-server`.
+3. **Monitor (`ansible/templates/app-server.cfg.j2`)**: Nagios actively probes `http://10.0.1.45:80/healthz`.
+4. **Self-Heal (`monitoring/scripts/` + `ansible/playbooks/recover_*.yml`)**: After 3 consecutive failures (`HARD CRITICAL`), Nagios fires `recover_flask.sh` $\rightarrow$ runs `recover_flask.yml` over SSH $\rightarrow$ restarts `flask-backend` via `systemd` and verifies HTTP `200 OK`.
 
 ---
 
-## Directory Layout
+## Clean Project Structure
 
 ```text
 devops-self-healing-project/
-├── backend/                  # Flask REST API, WSGI entrypoint & pytest suite
-├── frontend/                 # Lightweight dashboard consuming backend APIs
-├── terraform/                # AWS infrastructure provisioning definitions
+├── terraform/                  # AWS VPC, security groups, and 2 EC2 instances
 ├── ansible/
-│   ├── ansible.cfg           # Ansible configuration
-│   ├── inventory/            # Inventory definitions & templates
-│   ├── playbooks/            # Site, deploy, monitoring, and recovery playbooks
-│   └── roles/                # Modular Ansible roles (backend, nginx, nagios, etc.)
-├── monitoring/
-│   ├── nagios/               # Custom host/service check definitions
-│   └── scripts/              # Event handlers for self-healing (recover_flask.sh, recover_nginx.sh)
-├── scripts/                  # Orchestration utilities (deploy, validate, test_failure, destroy)
-└── docs/                     # Technical specifications and architectural diagrams
+│   ├── ansible.cfg
+│   ├── inventory/              # Dynamic hosts.ini generated from Terraform outputs
+│   ├── templates/              # Nginx, systemd, and Nagios Jinja2 templates
+│   └── playbooks/              # setup.yml, recover_flask.yml, recover_nginx.yml
+├── backend/
+│   ├── app.py                  # Single-file Flask REST API & health probes
+│   ├── requirements.txt
+│   └── tests/test_app.py       # Pytest verification suite
+├── frontend/                   # Web management & crash simulation dashboard
+├── monitoring/scripts/         # Nagios event handlers (recover_flask.sh, recover_nginx.sh)
+└── scripts/                    # deploy.sh, validate.sh, destroy.sh, start_local.sh, test_failure.sh
 ```
 
 ---
 
-## Validation & Testing
+## Quick Commands
 
-Run the automated pre-flight validation suite:
 ```bash
+# Run validation tests (pytest + terraform validate + ansible syntax-check)
 ./scripts/validate.sh
+
+# Run locally on WSL (Web Console at :8000, Nagios Dashboard at :8085)
+./scripts/start_local.sh
+./scripts/stop_local.sh
+
+# Provision & deploy on AWS
+cd terraform && terraform apply
+cd .. && ./scripts/deploy.sh
+
+# Clean teardown of AWS resources
+./scripts/destroy.sh
 ```
-
-This verifies:
-1. Python unit tests via `pytest` (all 7 endpoints and error handlers).
-2. Terraform syntax and resource validation (`terraform validate`).
-3. Ansible syntax across all 5 playbooks.
-4. HTTP probes on running infrastructure (when deployed).
-
----
-
-## Failure Simulation & Recovery Workflow
-
-To test automated self-healing interactively:
-```bash
-./scripts/test_failure.sh
-```
-
-Select:
-- **Option 1**: Stops `flask-backend.service`. Nagios detects `CRITICAL` on `/healthz` and triggers `recover_flask.sh` to restart the service automatically.
-- **Option 2**: Stops `nginx.service`. Nagios detects HTTP failure and triggers `recover_nginx.sh`.
-- **Option 3**: Injects invalid configuration syntax into Nginx to verify that the recovery playbook halts safely without creating crash loops.
-- **Option 4**: Streams `/var/log/nagios_recovery.log` from the monitoring server in real time.

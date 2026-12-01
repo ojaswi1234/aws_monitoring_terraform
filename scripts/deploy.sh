@@ -19,11 +19,11 @@ if [ ! -f "$INVENTORY_FILE" ]; then
     "$SCRIPT_DIR/generate_inventory.sh"
 fi
 
-echo "==> Validating Ansible syntax across playbooks..."
-ansible-playbook -i "$INVENTORY_FILE" "$PROJECT_ROOT/ansible/playbooks/site.yml" --syntax-check
+echo "==> Validating Ansible syntax (setup.yml)..."
+ansible-playbook -i "$INVENTORY_FILE" "$PROJECT_ROOT/ansible/playbooks/setup.yml" --syntax-check
 
-echo "==> Executing master site playbook (site.yml)..."
-ansible-playbook -i "$INVENTORY_FILE" "$PROJECT_ROOT/ansible/playbooks/site.yml"
+echo "==> Executing setup playbook (setup.yml)..."
+ansible-playbook -i "$INVENTORY_FILE" "$PROJECT_ROOT/ansible/playbooks/setup.yml"
 
 echo "==> Deployment completed successfully!"
 echo "==> Running health check validation..."

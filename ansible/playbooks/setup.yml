@@ -1,0 +1,171 @@
+---
+# ==============================================================================
+# Playbook: setup.yml
+# Configures both AWS EC2 instances (App Server & Monitoring Server) cleanly.
+# ==============================================================================
+
+# 1. Application Server (Python Flask + Gunicorn + Nginx)
+- name: Configure Application Server
+  hosts: webservers
+  become: yes
+  tasks:
+    - name: Install Python, Nginx, and Nagios plugins
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+        name: [python3, python3-pip, python3-venv, nginx, nagios-nrpe-server, nagios-plugins]
+        state: present
+
+    - name: Create non-root 'flaskapp' system user
+      user:
+        name: flaskapp
+        system: yes
+        create_home: no
+        shell: /usr/sbin/nologin
+
+    - name: Copy Flask backend to /opt/flask-backend
+      copy:
+        src: "{{ playbook_dir }}/../../backend/"
+        dest: /opt/flask-backend/
+        owner: flaskapp
+        group: flaskapp
+        mode: '0755'
+
+    - name: Install Python requirements in virtual environment
+      pip:
+        requirements: /opt/flask-backend/requirements.txt
+        virtualenv: /opt/flask-backend/venv
+        virtualenv_command: python3 -m venv
+
+    - name: Deploy systemd service for Flask Gunicorn
+      template:
+        src: ../templates/flask-backend.service.j2
+        dest: /etc/systemd/system/flask-backend.service
+        mode: '0644'
+
+    - name: Start and enable flask-backend service
+      systemd:
+        name: flask-backend
+        daemon_reload: yes
+        enabled: yes
+        state: restarted
+
+    - name: Configure Nginx reverse proxy and copy frontend dashboard
+      template:
+        src: ../templates/flask-app.conf.j2
+        dest: /etc/nginx/sites-available/flask-app.conf
+        mode: '0644'
+
+    - name: Enable Nginx site and remove default config
+      file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+
+    - name: Link Nginx site configuration
+      file:
+        src: /etc/nginx/sites-available/flask-app.conf
+        dest: /etc/nginx/sites-enabled/flask-app.conf
+        state: link
+
+    - name: Copy frontend dashboard to /var/www/html
+      copy:
+        src: "{{ playbook_dir }}/../../frontend/"
+        dest: /var/www/html/
+        owner: www-data
+        group: www-data
+        mode: '0644'
+
+    - name: Validate and restart Nginx
+      command: nginx -t
+      changed_when: false
+
+    - name: Restart Nginx service
+      systemd:
+        name: nginx
+        enabled: yes
+        state: restarted
+
+# 2. Monitoring Server (Nagios Core 4.x + Ansible Self-Healing)
+- name: Configure Monitoring & Self-Healing Server
+  hosts: monitoring
+  become: yes
+  tasks:
+    - name: Install Nagios Core 4, Apache, plugins, and Ansible
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+        name: [nagios4, nagios4-cgi, nagios-plugins, nagios-nrpe-plugin, apache2, apache2-utils, ansible]
+        state: present
+
+    - name: Enable Nagios event handlers in nagios.cfg
+      lineinfile:
+        path: /etc/nagios4/nagios.cfg
+        regexp: '^enable_event_handlers='
+        line: 'enable_event_handlers=1'
+
+    - name: Deploy Nagios commands and app-server host/service definitions
+      template:
+        src: "../templates/{{ item }}"
+        dest: "/etc/nagios4/conf.d/{{ item | regex_replace('\\.j2$', '') }}"
+        owner: nagios
+        group: nagios
+        mode: '0644'
+      loop:
+        - custom_commands.cfg.j2
+        - app-server.cfg.j2
+
+    - name: Prepare /opt/self-healing directories on monitor-server
+      file:
+        path: "/opt/self-healing/{{ item }}"
+        state: directory
+        owner: nagios
+        group: nagios
+        mode: '0750'
+      loop: [playbooks, inventory]
+
+    - name: Copy recovery playbooks and local recovery inventory
+      copy:
+        src: "{{ item }}"
+        dest: /opt/self-healing/playbooks/
+        owner: nagios
+        group: nagios
+        mode: '0640'
+      loop:
+        - recover_flask.yml
+        - recover_nginx.yml
+
+    - name: Generate recovery_hosts.ini on monitor-server
+      template:
+        src: ../templates/recovery_hosts.ini.j2
+        dest: /opt/self-healing/inventory/hosts.ini
+        owner: nagios
+        group: nagios
+        mode: '0640'
+
+    - name: Copy event handler scripts to /usr/local/bin
+      copy:
+        src: "{{ playbook_dir }}/../../monitoring/scripts/{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
+        owner: root
+        group: nagios
+        mode: '0755'
+      loop: [recover_flask.sh, recover_nginx.sh]
+
+    - name: Allow nagios user to run recovery scripts without password
+      copy:
+        dest: /etc/sudoers.d/nagios_recovery
+        content: "nagios ALL=(ALL) NOPASSWD: /usr/local/bin/recover_flask.sh, /usr/local/bin/recover_nginx.sh\n"
+        mode: '0440'
+        validate: 'visudo -cf %s'
+
+    - name: Enable Apache CGI module and restart Nagios & Apache
+      apache2_module:
+        name: cgi
+        state: present
+
+    - name: Restart Nagios and Apache services
+      systemd:
+        name: "{{ item }}"
+        enabled: yes
+        state: restarted
+      loop: [nagios4, apache2]

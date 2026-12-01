@@ -27,7 +27,7 @@ else
         --daemon \
         --access-logfile "$PROJECT_ROOT/access.log" \
         --error-logfile "$PROJECT_ROOT/error.log" \
-        wsgi:app
+        app:app
     sleep 1
 fi
 

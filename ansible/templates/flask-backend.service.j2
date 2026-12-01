@@ -1,0 +1,16 @@
+[Unit]
+Description=Flask Gunicorn Backend (DevOps Self-Healing)
+After=network.target
+
+[Service]
+User=flaskapp
+Group=flaskapp
+WorkingDirectory=/opt/flask-backend
+Environment="PATH=/opt/flask-backend/venv/bin"
+Environment="FLASK_ENV=production"
+ExecStart=/opt/flask-backend/venv/bin/gunicorn --workers 2 --bind 127.0.0.1:8000 app:app
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target

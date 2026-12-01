@@ -35,7 +35,7 @@ if [ ! -f "$CHK_INV" ]; then
 fi
 
 export ANSIBLE_CONFIG="$PROJECT_ROOT/ansible/ansible.cfg"
-ansible-playbook -i "$CHK_INV" "$PROJECT_ROOT/ansible/playbooks/site.yml" --syntax-check
+ansible-playbook -i "$CHK_INV" "$PROJECT_ROOT/ansible/playbooks/setup.yml" --syntax-check
 ansible-playbook -i "$CHK_INV" "$PROJECT_ROOT/ansible/playbooks/recover_flask.yml" --syntax-check
 ansible-playbook -i "$CHK_INV" "$PROJECT_ROOT/ansible/playbooks/recover_nginx.yml" --syntax-check
 echo "==> Ansible playbooks syntax check PASSED."

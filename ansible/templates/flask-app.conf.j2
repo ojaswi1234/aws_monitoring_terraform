@@ -1,0 +1,25 @@
+server {
+    listen 80 default_server;
+    server_name _;
+    root /var/www/html;
+    index index.html;
+
+    # Nginx health probe (isolated from Flask backend)
+    location /nginx-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "nginx-ok\n";
+    }
+
+    # Proxy API & health checks to local Gunicorn (127.0.0.1:8000)
+    location ~ ^/(api/|healthz|readyz) {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
