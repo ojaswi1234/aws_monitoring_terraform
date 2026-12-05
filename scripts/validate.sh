@@ -70,8 +70,8 @@ if [ -f "$INVENTORY_FILE" ]; then
     fi
 
     if [ -n "$MONITOR_IP" ] && [ "$MONITOR_IP" != "203.0.113.10" ]; then
-        if curl -fsS --connect-timeout 3 "http://$MONITOR_IP/nagios/" > /dev/null 2>&1; then
-            echo "==> AWS Nagios Server is ONLINE at http://$MONITOR_IP/nagios"
+        if curl -fsS --connect-timeout 3 "http://$MONITOR_IP/nagios4/" > /dev/null 2>&1; then
+            echo "==> AWS Nagios Server is ONLINE at http://$MONITOR_IP/nagios4"
         else
             echo "==> AWS Nagios Server ($MONITOR_IP): Standby / Stopped (Not reachable)"
         fi

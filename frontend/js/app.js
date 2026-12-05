@@ -50,8 +50,8 @@ async function loadInfrastructure() {
                 if (elPriv) elPriv.textContent = monitor.private_ip;
                 if (elPub) elPub.textContent = monitor.public_ip;
                 if (elSg) elSg.textContent = monitor.security_group;
-                if (elLink) elLink.href = `http://${monitor.public_ip}/nagios`;
-                if (navLink) navLink.href = `http://${monitor.public_ip}/nagios`;
+                if (elLink) elLink.href = `http://${monitor.public_ip}/nagios4`;
+                if (navLink) navLink.href = `http://${monitor.public_ip}/nagios4`;
             }
 
             if (app) {

@@ -23,13 +23,24 @@
         create_home: no
         shell: /usr/sbin/nologin
 
-    - name: Copy Flask backend to /opt/flask-backend
-      copy:
-        src: "{{ playbook_dir }}/../../backend/"
-        dest: /opt/flask-backend/
+    - name: Create /opt/flask-backend directory
+      file:
+        path: /opt/flask-backend
+        state: directory
         owner: flaskapp
         group: flaskapp
         mode: '0755'
+
+    - name: Copy Flask backend files to /opt/flask-backend
+      copy:
+        src: "{{ playbook_dir }}/../../backend/{{ item }}"
+        dest: "/opt/flask-backend/{{ item }}"
+        owner: flaskapp
+        group: flaskapp
+        mode: '0755'
+      loop:
+        - app.py
+        - requirements.txt
 
     - name: Install Python requirements in virtual environment
       pip:
@@ -105,14 +116,14 @@
 
     - name: Deploy Nagios commands and app-server host/service definitions
       template:
-        src: "../templates/{{ item }}"
-        dest: "/etc/nagios4/conf.d/{{ item | regex_replace('\\.j2$', '') }}"
+        src: "../templates/{{ item.src }}"
+        dest: "/etc/nagios4/conf.d/{{ item.dest }}"
         owner: nagios
         group: nagios
         mode: '0644'
       loop:
-        - custom_commands.cfg.j2
-        - app-server.cfg.j2
+        - { src: custom_commands.cfg.j2, dest: custom_commands.cfg }
+        - { src: app-server.cfg.j2, dest: app-server.cfg }
 
     - name: Prepare /opt/self-healing directories on monitor-server
       file:
@@ -142,6 +153,30 @@
         group: nagios
         mode: '0640'
 
+    - name: Create /var/lib/nagios/.ssh directory for Nagios recovery SSH
+      file:
+        path: /var/lib/nagios/.ssh
+        state: directory
+        owner: nagios
+        group: nagios
+        mode: '0700'
+
+    - name: Copy private SSH key for Nagios to SSH into app-server
+      copy:
+        src: "{{ playbook_dir }}/../../keys/id_rsa"
+        dest: /var/lib/nagios/.ssh/id_rsa
+        owner: nagios
+        group: nagios
+        mode: '0600'
+
+    - name: Ensure Nagios recovery log file exists and is writable by nagios
+      file:
+        path: /var/log/nagios_recovery.log
+        state: touch
+        owner: nagios
+        group: nagios
+        mode: '0664'
+
     - name: Copy event handler scripts to /usr/local/bin
       copy:
         src: "{{ playbook_dir }}/../../monitoring/scripts/{{ item }}"
@@ -158,10 +193,16 @@
         mode: '0440'
         validate: 'visudo -cf %s'
 
-    - name: Enable Apache CGI module and restart Nagios & Apache
+    - name: Enable Apache CGI module and allow Nagios web access
       apache2_module:
         name: cgi
         state: present
+
+    - name: Allow external browser access to /nagios4 in Apache config
+      lineinfile:
+        path: /etc/nagios4/apache2.conf
+        regexp: '^\s*Require ip\s+'
+        line: '    Require all granted'
 
     - name: Restart Nagios and Apache services
       systemd:

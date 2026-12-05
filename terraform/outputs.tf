@@ -49,7 +49,7 @@ app-server ansible_host=${aws_instance.app_server.public_ip} internal_ip=${aws_i
 
 [all:vars]
 ansible_user=ubuntu
-ansible_ssh_private_key_file=${var.ssh_private_key_path}
+ansible_ssh_private_key_file=${abspath(pathexpand(var.ssh_private_key_path))}
 ansible_python_interpreter=/usr/bin/python3
 ansible_ssh_common_args='-o StrictHostKeyChecking=no'
 app_server_private_ip=${aws_instance.app_server.private_ip}

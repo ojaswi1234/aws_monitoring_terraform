@@ -26,7 +26,9 @@ if ! terraform -chdir="$TERRAFORM_DIR" output ansible_inventory > /dev/null 2>&1
 fi
 
 mkdir -p "$(dirname "$INVENTORY_FILE")"
-terraform -chdir="$TERRAFORM_DIR" output -raw ansible_inventory > "$INVENTORY_FILE"
+terraform -chdir="$TERRAFORM_DIR" output -raw ansible_inventory \
+  | sed "s|ansible_ssh_private_key_file=\.\./keys/|ansible_ssh_private_key_file=$PROJECT_ROOT/keys/|g" \
+  > "$INVENTORY_FILE"
 
 echo "==> Successfully generated $INVENTORY_FILE"
 echo "----------------------------------------------------"
