@@ -22,37 +22,253 @@
 
 ---
 
-### 2. `terraform/main.tf` (Lines 1–254)
+### 2. `terraform/main.tf` (Lines 1–254 — Complete Code & Line-by-Line Discussion)
 
-#### Block A: Terraform & Provider Setup (Lines 6–26)
-* **L6–14 (`terraform { ... }`):** Locks Terraform `>= 1.5.0` and pins `hashicorp/aws` to `~> 5.0` (any `5.x` version, preventing breaking v6 upgrades).
-* **L16–26 (`provider "aws"`):** Sets AWS `region = var.aws_region`. `default_tags` automatically stamps `Project`, `Environment`, and `ManagedBy = "Terraform"` onto every created AWS resource so you can track/filter them in the AWS Console.
+Below is the complete `terraform/main.tf` code broken down line by line so you can explain **every single attribute, why it exists, and how it works** in a viva.
 
-#### Block B: VPC Networking (Lines 32–81)
-* **L32–34 (`data "aws_availability_zones" "available"`):** *Why:* Regions differ in available AZs. *How:* Queries AWS live for healthy AZs (`us-east-1a`, etc.).
-* **L36–44 (`aws_vpc.main`):** Creates an isolated virtual network (`10.0.0.0/16` = 65,536 IPs). `enable_dns_hostnames` & `enable_dns_support = true` let EC2s resolve DNS internally.
-* **L46–52 (`aws_internet_gateway.gw`):** Attaches an Internet Gateway (`igw`) to `aws_vpc.main.id`. Without an IGW, traffic cannot enter or leave the VPC from the internet.
-* **L54–63 (`aws_subnet.public`):** Carves `10.0.1.0/24` (256 IPs) out of the VPC. Picks `var.availability_zone` if given, else `names[0]`. `map_public_ip_on_launch = true` guarantees both EC2s get public IPs on boot.
-* **L65–76 (`aws_route_table.public`):** Adds route `0.0.0.0/0 -> aws_internet_gateway.gw.id`, telling the subnet to send all non-VPC internet traffic out through the IGW.
-* **L78–81 (`aws_route_table_association.public`):** Binds that route table to `aws_subnet.public.id` — this is what technically makes it a **public** subnet.
+#### Block A: Terraform Engine & AWS Provider (Lines 6–26)
 
-#### Block C: Security Groups — The Firewall Wiring (Lines 88–179)
-* **L88–123 (`aws_security_group.monitor_sg`):** Firewall for **monitor-server**:
-  * **L94–100:** Allows SSH (`TCP 22`) from `var.admin_ip` (so your laptop/Ansible can log in).
-  * **L103–109:** Allows HTTP (`TCP 80`) from `var.admin_ip` (for Apache/Nagios Web UI).
-  * **L112–118:** `egress` (`from_port = 0`, `protocol = "-1"`, `0.0.0.0/0`) allows all outbound connections (for `apt`, Nagios probes to `app-server`, and SSH recovery).
-* **L126–179 (`aws_security_group.app_sg`):** Firewall for **app-server**:
-  * **L132–138:** SSH (`TCP 22`) from `var.admin_ip` (for initial Ansible deployment from your laptop).
-  * **L141–147:** **Critical Self-Healing Rule!** Allows SSH (`TCP 22`) using `security_groups = [aws_security_group.monitor_sg.id]` instead of an IP! *Why:* Even if `monitor-server`'s IP changes, AWS dynamically trusts any instance attached to `monitor_sg` so Nagios -> Ansible can SSH in to restart failed services.
-  * **L150–156:** Allows public HTTP (`TCP 80`, `0.0.0.0/0`) so users open Nginx/Flask UI AND `monitor-server` can poll `/healthz`.
-  * **L159–165:** Allows NRPE (`TCP 5666`) **strictly** from `monitor_sg.id` (blocks public access to system resource metrics).
-  * **L168–174:** Full outbound egress for `apt` / `pip`.
+```hcl
+terraform {
+  required_version = ">= 1.5.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
 
-#### Block D: Key Pair, AMI Lookup & EC2 Compute (Lines 186–254)
-* **L186–200 (`data "aws_ami" "ubuntu"`):** *Why:* Ubuntu AMI IDs differ by region and update monthly. *How:* Searches Canonical's official owner ID (`099720109477`) for the `most_recent` `ubuntu-jammy-22.04-amd64-server-*` HVM SSD image.
-* **L203–210 (`aws_key_pair.deployer`):** Reads `../keys/id_rsa.pub` and registers it in AWS EC2 under `devops-self-healing-key`. AWS injects this public key into `/home/ubuntu/.ssh/authorized_keys` on both servers.
-* **L213–232 (`aws_instance.monitor_server`):** Creates EC2 #1 inside `aws_subnet.public.id` with `monitor_sg`, `devops-self-healing-key`, public IP, and encrypted `20 GB` `gp3` root disk (`delete_on_termination = true` prevents orphaned billed disks after `destroy`).
-* **L235–254 (`aws_instance.app_server`):** Creates EC2 #2 inside the **same subnet** with `app_sg`, same key, public IP, and encrypted `10 GB` `gp3` disk.
+provider "aws" {
+  region = var.aws_region
+
+  default_tags {
+    tags = {
+      Project     = var.project_name
+      Environment = var.environment
+      ManagedBy   = "Terraform"
+    }
+  }
+}
+```
+
+| Line(s) | Exact Code | Why & How |
+| :--- | :--- | :--- |
+| **L6–7** | `terraform { required_version = ">= 1.5.0" }` | Ensures anyone running this project uses Terraform 1.5.0 or newer so syntax (`-chdir`, `abspath`, etc.) behaves consistently. |
+| **L8–13** | `aws = { source = "hashicorp/aws", version = "~> 5.0" }` | Downloads the official AWS provider plugin from HashiCorp Registry; `~> 5.0` allows safe `5.x` minor/patch updates (`5.100.0`) without breaking v6 upgrades. |
+| **L16–17** | `provider "aws" { region = var.aws_region }` | Configures Terraform to talk to AWS in the region supplied by `terraform.tfvars` (`us-east-1`). |
+| **L19–25** | `default_tags { tags = { Project, Environment, ManagedBy } }` | Automatically applies these 3 tags to **every** AWS resource in the file (VPC, SGs, EC2, EBS) so cost tracking and cleanup are clean in the AWS Console. |
+
+---
+
+#### Block B: VPC, Subnet, Internet Gateway & Route Table (Lines 32–81)
+
+```hcl
+data "aws_availability_zones" "available" {
+  state = "available"
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = var.vpc_cidr
+  enable_dns_hostnames = true
+  enable_dns_support   = true
+  tags = { Name = "${var.project_name}-vpc" }
+}
+
+resource "aws_internet_gateway" "gw" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "${var.project_name}-igw" }
+}
+
+resource "aws_subnet" "public" {
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = var.public_subnet_cidr
+  availability_zone       = var.availability_zone != "" ? var.availability_zone : data.aws_availability_zones.available.names[0]
+  map_public_ip_on_launch = true
+  tags                    = { Name = "${var.project_name}-public-subnet" }
+}
+
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.main.id
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.gw.id
+  }
+  tags = { Name = "${var.project_name}-public-rt" }
+}
+
+resource "aws_route_table_association" "public" {
+  subnet_id      = aws_subnet.public.id
+  route_table_id = aws_route_table.public.id
+}
+```
+
+| Line(s) | Exact Code | Why & How |
+| :--- | :--- | :--- |
+| **L32–34** | `data "aws_availability_zones" "available" { state = "available" }` | Reads live healthy Availability Zones in AWS (e.g., `us-east-1a`, `us-east-1b`) instead of hardcoding an AZ name that might not exist in another region. |
+| **L36–37** | `resource "aws_vpc" "main" { cidr_block = var.vpc_cidr }` | Creates a dedicated isolated virtual network (`10.0.0.0/16` = 65,536 private IPs). Both EC2s live inside this VPC so they can talk privately. |
+| **L38–39** | `enable_dns_hostnames = true` / `enable_dns_support = true` | Enables AWS VPC DNS resolution and assigns internal/public DNS hostnames (needed by `apt` updates and EC2 networking). |
+| **L41–43** | `tags = { Name = "${var.project_name}-vpc" }` | String interpolation names the VPC `devops-self-healing-vpc` in AWS Console. |
+| **L46–48** | `resource "aws_internet_gateway" "gw" { vpc_id = aws_vpc.main.id }` | Creates and attaches an Internet Gateway (`igw`) to the VPC. Terraform sees `aws_vpc.main.id` and automatically creates the VPC before the IGW. |
+| **L54–56** | `aws_subnet.public`: `vpc_id`, `cidr_block = var.public_subnet_cidr` | Creates a smaller subnet (`10.0.1.0/24` = 256 IPs) inside the VPC where both EC2 instances sit. |
+| **L57** | `availability_zone = var.availability_zone != "" ? ... : ...names[0]` | Ternary expression: if user supplied a specific AZ use it, otherwise auto-pick the first healthy AZ (`names[0]`). |
+| **L58** | `map_public_ip_on_launch = true` | Tells AWS to automatically give every EC2 launched in this subnet a public IPv4 address (required for Ansible SSH from your laptop & browser UI access). |
+| **L65–71** | `aws_route_table.public`: `route { cidr_block = "0.0.0.0/0", gateway_id = aws_internet_gateway.gw.id }` | Adds the default internet route: any traffic not targeting `10.0.0.0/16` (`0.0.0.0/0`) goes out through the Internet Gateway. |
+| **L78–81** | `resource "aws_route_table_association" "public"` | Connects `aws_subnet.public.id` to `aws_route_table.public.id`. **Note for viva:** Without this association, the subnet would stay private even with an IGW attached! |
+
+---
+
+#### Block C: Security Groups — Stateful Firewalls & Inter-Server Wiring (Lines 88–179)
+
+```hcl
+resource "aws_security_group" "monitor_sg" {
+  name        = "${var.project_name}-monitor-sg"
+  description = "Security group for Nagios Monitoring Server"
+  vpc_id      = aws_vpc.main.id
+
+  ingress { # L94-100: SSH from Administrator
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = [var.admin_ip]
+  }
+  ingress { # L103-109: Nagios Web UI HTTP
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = [var.admin_ip]
+  }
+  egress {  # L112-118: All outbound traffic
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  tags = { Name = "${var.project_name}-monitor-sg" }
+}
+
+resource "aws_security_group" "app_sg" {
+  name        = "${var.project_name}-app-sg"
+  description = "Security group for Application Server (Flask & Nginx)"
+  vpc_id      = aws_vpc.main.id
+
+  ingress { # L132-138: SSH from Administrator
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = [var.admin_ip]
+  }
+  ingress { # L141-147: SSH strictly from Monitor SG (for Ansible Self-Healing!)
+    from_port       = 22
+    to_port         = 22
+    protocol        = "tcp"
+    security_groups = [aws_security_group.monitor_sg.id]
+  }
+  ingress { # L150-156: Public HTTP for Nginx & Flask Dashboard
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  ingress { # L159-165: NRPE daemon strictly from Monitor SG
+    from_port       = 5666
+    to_port         = 5666
+    protocol        = "tcp"
+    security_groups = [aws_security_group.monitor_sg.id]
+  }
+  egress {  # L168-174: All outbound traffic
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  tags = { Name = "${var.project_name}-app-sg" }
+}
+```
+
+| Line(s) | Exact Code | Why & How |
+| :--- | :--- | :--- |
+| **L88–91** | `aws_security_group.monitor_sg` (`vpc_id = aws_vpc.main.id`) | Creates the stateful firewall attached to `monitor-server` inside our VPC. Stateful means return traffic for allowed requests is automatically permitted. |
+| **L94–100** | `ingress` TCP `22` from `[var.admin_ip]` | Allows SSH to `monitor-server` for initial Ansible provisioning and terminal log inspection (`test_failure.sh` Option 4). |
+| **L103–109** | `ingress` TCP `80` from `[var.admin_ip]` | Opens Apache port 80 so you can open `http://<monitor_ip>/nagios4` in your browser. |
+| **L112–118** | `egress` (`from_port = 0`, `to_port = 0`, `protocol = "-1"`) | `-1` means *all protocols* (TCP, UDP, ICMP). Allows `monitor-server` to run `apt` updates, send ICMP `check-host-alive` pings, poll HTTP `/healthz`, and SSH out to `app-server`. |
+| **L126–138** | `aws_security_group.app_sg`: `ingress` TCP `22` from `[var.admin_ip]` | Allows your laptop (`deploy.sh`) to SSH into `app-server` for setup and `test_failure.sh`. |
+| **L141–147** | `ingress` TCP `22`, **`security_groups = [aws_security_group.monitor_sg.id]`** | **Key Self-Healing Security Rule:** Allows `monitor-server` to SSH into `app-server` for `recover_flask.yml` by referencing the **Security Group ID** rather than an IP — works automatically even if `monitor-server`'s IP changes! |
+| **L150–156** | `ingress` TCP `80` from `["0.0.0.0/0"]` | Opens the Nginx/Flask web console publicly to any user browser AND lets Nagios probe `http://10.0.1.x:80/healthz`. Notice port `8000` is **not** opened here — Gunicorn stays hidden behind Nginx (`127.0.0.1:8000`)! |
+| **L159–165** | `ingress` TCP `5666`, `security_groups = [aws_security_group.monitor_sg.id]` | Restricts Nagios NRPE agent port `5666` strictly to `monitor-server` (zero public access). |
+| **L168–174** | `egress` all protocols `0.0.0.0/0` | Lets `app-server` download `apt` packages and `pip` Python dependencies (`Flask`, `gunicorn`). |
+
+---
+
+#### Block D: Dynamic Ubuntu AMI, SSH Key Pair & Both EC2 Instances (Lines 186–254)
+
+```hcl
+data "aws_ami" "ubuntu" {
+  most_recent = true
+  filter { name = "name", values = ["ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*"] }
+  filter { name = "virtualization-type", values = ["hvm"] }
+  owners = ["099720109477"] # Canonical
+}
+
+resource "aws_key_pair" "deployer" {
+  key_name   = "${var.project_name}-key"
+  public_key = file(pathexpand(var.ssh_public_key_path))
+  tags       = { Name = "${var.project_name}-key" }
+}
+
+resource "aws_instance" "monitor_server" {
+  ami                         = data.aws_ami.ubuntu.id
+  instance_type               = var.instance_type
+  subnet_id                   = aws_subnet.public.id
+  vpc_security_group_ids      = [aws_security_group.monitor_sg.id]
+  key_name                    = aws_key_pair.deployer.key_name
+  associate_public_ip_address = true
+
+  root_block_device {
+    volume_size           = var.monitor_disk_size
+    volume_type           = "gp3"
+    delete_on_termination = true
+    encrypted             = true
+  }
+  tags = { Name = "${var.project_name}-monitor-server", Role = "monitoring" }
+}
+
+resource "aws_instance" "app_server" {
+  ami                         = data.aws_ami.ubuntu.id
+  instance_type               = var.instance_type
+  subnet_id                   = aws_subnet.public.id
+  vpc_security_group_ids      = [aws_security_group.app_sg.id]
+  key_name                    = aws_key_pair.deployer.key_name
+  associate_public_ip_address = true
+
+  root_block_device {
+    volume_size           = var.app_disk_size
+    volume_type           = "gp3"
+    delete_on_termination = true
+    encrypted             = true
+  }
+  tags = { Name = "${var.project_name}-app-server", Role = "application" }
+}
+```
+
+| Line(s) | Exact Code | Why & How |
+| :--- | :--- | :--- |
+| **L186–187** | `data "aws_ami" "ubuntu" { most_recent = true }` | Queries AWS for the latest patched AMI matching our filters instead of hardcoding an outdated `ami-...` ID. |
+| **L189–197** | `filter` on `name` (`ubuntu-jammy-22.04-amd64-server-*`) & `hvm` | Ensures 64-bit Ubuntu 22.04 LTS HVM SSD image compatible with `t2.micro`. |
+| **L199** | `owners = ["099720109477"]` | Canonical's verified AWS account ID — prevents accidentally booting an untrusted community AMI. |
+| **L203–205** | `aws_key_pair.deployer`: `public_key = file(pathexpand(var.ssh_public_key_path))` | Reads `../keys/id_rsa.pub` from disk and uploads it to AWS EC2. No password is ever needed for SSH. |
+| **L213–219** | `aws_instance.monitor_server`: `ami`, `instance_type`, `subnet_id`, `vpc_security_group_ids`, `key_name`, `associate_public_ip_address = true` | Launches EC2 #1 (`t2.micro`) inside our public subnet, protected by `monitor_sg`, with your public SSH key injected into `ubuntu` user's `authorized_keys` and a public IP assigned. |
+| **L221–226** | `root_block_device`: `volume_size = 20`, `gp3`, `delete_on_termination = true`, `encrypted = true` | Allocates a 20 GB encrypted `gp3` SSD root volume that auto-deletes when the EC2 is destroyed (zero leftover EBS storage charges). |
+| **L228–231** | `tags = { Name = "...-monitor-server", Role = "monitoring" }` | Labels the instance cleanly in EC2 Console. |
+| **L235–254** | `resource "aws_instance" "app_server"` | Launches EC2 #2 (`t2.micro`) inside the **exact same `aws_subnet.public.id`**, protected by `app_sg`, with a `10 GB` encrypted `gp3` root volume (20 + 10 = `30 GB`, inside AWS Free Tier EBS limit). |
+
+#### Dependency Order Summary (What Terraform Builds First Automatically)
+Because Terraform reads references (`aws_vpc.main.id`, `aws_subnet.public.id`, `monitor_sg.id`), it automatically constructs the dependency DAG without manual ordering:
+1. `aws_vpc.main` & `aws_key_pair.deployer` & `data` lookups
+2. `aws_internet_gateway.gw`, `aws_subnet.public`, `aws_security_group.monitor_sg`
+3. `aws_route_table.public` & `aws_security_group.app_sg` *(waits for `monitor_sg.id`!)*
+4. `aws_route_table_association.public`
+5. `aws_instance.monitor_server` & `aws_instance.app_server` *(both created in parallel!)*
 
 ---
 
