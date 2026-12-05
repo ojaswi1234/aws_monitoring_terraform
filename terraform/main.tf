@@ -164,6 +164,15 @@ resource "aws_security_group" "app_sg" {
     security_groups = [aws_security_group.monitor_sg.id]
   }
 
+  # ICMP Ping from Monitoring Server (required for Nagios check-host-alive)
+  ingress {
+    description     = "ICMP Ping strictly from Monitoring Server"
+    from_port       = -1
+    to_port         = -1
+    protocol        = "icmp"
+    security_groups = [aws_security_group.monitor_sg.id]
+  }
+
   # Outbound access for updates
   egress {
     description = "Allow all outbound traffic"

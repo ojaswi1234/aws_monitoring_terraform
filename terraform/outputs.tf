@@ -20,7 +20,7 @@ output "app_private_ip" {
 
 output "nagios_dashboard_url" {
   description = "Nagios Core Web Interface URL"
-  value       = "http://${aws_instance.monitor_server.public_ip}/nagios"
+  value       = "http://${aws_instance.monitor_server.public_ip}/nagios4"
 }
 
 output "app_url" {

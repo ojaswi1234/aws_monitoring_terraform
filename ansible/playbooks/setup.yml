@@ -101,11 +101,12 @@
   hosts: monitoring
   become: yes
   tasks:
-    - name: Install Nagios Core 4, Apache, plugins, and Ansible
+    - name: Install Nagios Core 4, Apache, PHP, plugins, and Ansible
       apt:
         update_cache: yes
         cache_valid_time: 3600
-        name: [nagios4, nagios4-cgi, nagios-plugins, nagios-nrpe-plugin, apache2, apache2-utils, ansible]
+        install_recommends: no
+        name: [nagios4, nagios4-cgi, nagios-plugins-basic, nagios-plugins-standard, apache2, apache2-utils, libapache2-mod-php, ansible]
         state: present
 
     - name: Enable Nagios event handlers in nagios.cfg
@@ -193,16 +194,37 @@
         mode: '0440'
         validate: 'visudo -cf %s'
 
-    - name: Enable Apache CGI module and allow Nagios web access
-      apache2_module:
-        name: cgi
-        state: present
+    - name: Enable Apache CGI module and Nagios CGI Apache config
+      command: "{{ item }}"
+      loop:
+        - a2enmod cgi
+        - a2enconf nagios4-cgi
+      changed_when: false
 
-    - name: Allow external browser access to /nagios4 in Apache config
+    - name: Allow external browser access to /nagios4 in both Apache config files
       lineinfile:
-        path: /etc/nagios4/apache2.conf
+        path: "{{ item }}"
         regexp: '^\s*Require ip\s+'
         line: '    Require all granted'
+      loop:
+        - /etc/nagios4/apache2.conf
+        - /etc/apache2/conf-available/nagios4-cgi.conf
+
+    - name: Redirect root (/) and /nagios to /nagios4/ in Apache
+      copy:
+        dest: /etc/apache2/conf-available/nagios-redirect.conf
+        content: |
+          RedirectMatch 302 ^/$ /nagios4/
+          RedirectMatch 302 ^/nagios/?$ /nagios4/
+        mode: '0644'
+
+    - name: Enable Nagios redirect Apache config
+      command: a2enconf nagios-redirect
+      changed_when: false
+
+    - name: Validate Nagios Core configuration syntax
+      command: /usr/sbin/nagios4 -v /etc/nagios4/nagios.cfg
+      changed_when: false
 
     - name: Restart Nagios and Apache services
       systemd:
